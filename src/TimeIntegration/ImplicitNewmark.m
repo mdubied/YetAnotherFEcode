@@ -13,7 +13,8 @@ classdef ImplicitNewmark < handle
         
         Solution        % Solution data structure
         MaxNRit = 10
-        ATS = false     % where adaptive time stepping should be on (true) or not (false)
+        MaxNRitHard = Inf % N-R iterations after which the integration stops even if the residual is low
+ATS = false     % where adaptive time stepping should be on (true) or not (false)
         hmin = 0        % minimum timestep size (only used when ATS = true)
         NROpt = 3       % Maximum no. of N-R Iterations
         linear = false  % whether system is linear or not
@@ -32,7 +33,9 @@ classdef ImplicitNewmark < handle
                 {'numeric'},{'nonempty','positive'}) );
             addParameter(p,'MaxNRit',TI.MaxNRit, @(x)validateattributes(x, ...
                 {'numeric'},{'nonempty','integer','positive'}) );
-            addParameter(p,'linear', TI.linear, @(x)validateattributes(x,{'logical'},{'nonempty'}));
+            addParameter(p,'MaxNRitHard',TI.MaxNRitHard, @(x)validateattributes(x, ...
+                {'numeric'},{'nonempty','positive'}) );
+addParameter(p,'linear', TI.linear, @(x)validateattributes(x,{'logical'},{'nonempty'}));
             addParameter(p,'hmin', TI.hmin, @(x)validateattributes(x, ...
                 {'numeric'},{'nonempty'}) );
             addParameter(p,'ATS', TI.ATS, @(x)validateattributes(x,{'logical'},{'nonempty'}));
@@ -48,7 +51,8 @@ classdef ImplicitNewmark < handle
             TI.h = p.Results.timestep;
             TI.tol = p.Results.RelTol;
             TI.MaxNRit = p.Results.MaxNRit;
-            TI.hmin = p.Results.hmin;
+            TI.MaxNRitHard = p.Results.MaxNRitHard;
+TI.hmin = p.Results.hmin;
             TI.linear = p.Results.linear;
             TI.combinedSensitivity = p.Results.combinedSensitivity;
         end
@@ -149,8 +153,8 @@ classdef ImplicitNewmark < handle
                         %% When too many iterations
                         if (it > obj.MaxNRit)
                             warning('Max N-R iterations reached')                            
-                            if  epsilon > 1 
-                                disp('Exiting time integration: Too high a residual')
+                            if  epsilon > 1 || it > obj.MaxNRitHard
+                                disp('Exiting time integration: Too high a residual or too many N-R iterations')
                                 soltime=toc;
                                 obj.Solution.time = time;
                                 obj.Solution.q = q;
@@ -159,6 +163,7 @@ classdef ImplicitNewmark < handle
                                 obj.Solution.NR = NR;
                                 obj.Solution.R = R;
                                 obj.Solution.soltime = soltime;
+                                obj.Solution.converged = false;
                                 return
                             else
                                 disp('Continuing iterations anyway since the residual is low')                            
@@ -240,6 +245,7 @@ classdef ImplicitNewmark < handle
             obj.Solution.soltime = soltime;
             obj.Solution.itVec = itVec;
             obj.Solution.epsilonVec = epsilonVec;
+            obj.Solution.converged = true;
 
             if obj.combinedSensitivity
                 obj.Solution.s = s;

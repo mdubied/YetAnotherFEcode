@@ -379,26 +379,27 @@ classdef ContinuumElement < Element
         end
         
         function B1=B1(self, actuationDirection, nomVol)
-            % this function computes the 1-tensor (a vector) corresponding 
+            % this function computes the 1-tensor (a vector) corresponding
             % to the  0-th order component of the nonlinear actuation force
-            % in global coordinates at the element level.
-            
+            % in global coordinates at the element level, 1B = 2*G'*H'*mV
+            % (factor 2 of the derivative of the linear strain term of the
+            % muscle energy, consistent with B2 and B3, which contain both
+            % derivatives of the quadratic term).
+
             % default: use element area/volume
             if nargin < 3 || isempty(nomVol)
                 useNomVol = false;
             else
                 useNomVol = true;
             end
-            % scaling
+            % scaling: quadrature (weights and Jacobian determinant) over
+            % the element; with nomVol, rescaled to the nominal volume
             if useNomVol
-                scale = nomVol;         % use provided nominal volume
+                if self.nDim == 2, scale = nomVol/self.area; else, scale = nomVol/self.vol; end
             else
-                if self.nDim == 2       % 2D case
-                    scale = self.area;
-                else
-                    scale = self.vol;   % 3D case
-                end
+                scale = 1;
             end
+            W = self.quadrature.W;
     
             X = self.quadrature.X;
             m= self.nNodes*self.nDOFPerNode;
@@ -407,14 +408,14 @@ classdef ContinuumElement < Element
             for ii = 1:length(self.quadrature.W)
                 Xi = X(:,ii);   % quadrature points
               
-                [G,~,~] = shape_function_derivatives(self, Xi); % shape function derivative
+                [G,detJ,~] = shape_function_derivatives(self, Xi); % shape function derivative
                 H = self.initialization.H;                      % linear strain matrix
                 
                 B1Ein = tensor(einsum('Ij,jL->IL',H,G));
-                B1 = B1 + double(ttv(B1Ein,actuationDirection,1));
+                B1 = B1 + W(ii)*detJ*double(ttv(B1Ein,actuationDirection,1));
             end
-            
-            B1 = B1*scale;
+
+            B1 = 2*B1*scale;
 
         end
 
@@ -429,16 +430,14 @@ classdef ContinuumElement < Element
             else
                 useNomVol = true;
             end
-            % scaling
+            % scaling: quadrature (weights and Jacobian determinant) over
+            % the element; with nomVol, rescaled to the nominal volume
             if useNomVol
-                scale = nomVol;         % use provided nominal volume
+                if self.nDim == 2, scale = nomVol/self.area; else, scale = nomVol/self.vol; end
             else
-                if self.nDim == 2       % 2D case
-                    scale = self.area;
-                else
-                    scale = self.vol;   % 3D case
-                end
+                scale = 1;
             end
+            W = self.quadrature.W;
             
             X = self.quadrature.X;
             m= self.nNodes*self.nDOFPerNode;
@@ -448,11 +447,11 @@ classdef ContinuumElement < Element
             for ii = 1:length(self.quadrature.W)
                 Xi = X(:,ii);   % quadrature points
               
-                [G,~,~] = shape_function_derivatives(self, Xi); % shape function derivative
+                [G,detJ,~] = shape_function_derivatives(self, Xi); % shape function derivative
                 L=L_matrix(self);                               % quadratic strain tensor L 
                 
                 B2Ein = tensor(einsum('Ijk,kL,jN->INL',L,G,G)+einsum('Ijk,kN,jM->INM',L,G,G));
-                B2 = B2 + double(ttv(B2Ein,actuationDirection,1));
+                B2 = B2 + W(ii)*detJ*double(ttv(B2Ein,actuationDirection,1));
             end
             
             B2 = B2*scale;
@@ -469,16 +468,14 @@ classdef ContinuumElement < Element
             else
                 useNomVol = true;
             end
-            % scaling
+            % scaling: quadrature (weights and Jacobian determinant) over
+            % the element; with nomVol, rescaled to the nominal volume
             if useNomVol
-                scale = nomVol;         % use provided nominal volume
+                if self.nDim == 2, scale = nomVol/self.area; else, scale = nomVol/self.vol; end
             else
-                if self.nDim == 2       % 2D case
-                    scale = self.area;
-                else
-                    scale = self.vol;   % 3D case
-                end
+                scale = 1;
             end
+            W = self.quadrature.W;
             
             X = self.quadrature.X;
             m = self.nNodes*self.nDOFPerNode;    
@@ -487,11 +484,11 @@ classdef ContinuumElement < Element
             for ii = 1:length(self.quadrature.W)
                 Xi = X(:,ii);   % quadrature points
               
-                [G,~,~] = shape_function_derivatives(self, Xi); % shape function derivative
+                [G,detJ,~] = shape_function_derivatives(self, Xi); % shape function derivative
                 L=L_matrix(self);                               % quadratic strain tensor L 
                 
                 B3Ein = tensor(einsum('Ijk,kN,jM->INM',L,G,G)+2*einsum('Ijk,kl,jn->INL',L,G,G));
-                B3 = B3 + double(ttv(B3Ein,actuationDirection,1));
+                B3 = B3 + W(ii)*detJ*double(ttv(B3Ein,actuationDirection,1));
             end
             
             B3 = B3*scale;
@@ -520,10 +517,17 @@ classdef ContinuumElement < Element
                 % Green–Lagrange strain (vector form)
                 E = (H + 1/2*A)*th;
 
-                % maximum principal tensor strain, scalar measure
-                Eten = [E(1) E(4) E(6);
-                        E(4) E(2) E(5);
-                        E(6) E(5) E(3)];
+                % maximum principal tensor strain, scalar measure. Voigt
+                % order of E (rows of H): [11 22 12] (2D), [11 22 33 12
+                % 13 23] (3D), with engineering shear strains (2*E_ij)
+                if self.nDim == 2
+                    Eten = [E(1)   E(3)/2;
+                            E(3)/2 E(2)];
+                else
+                    Eten = [E(1)   E(4)/2 E(5)/2;
+                            E(4)/2 E(2)   E(6)/2;
+                            E(5)/2 E(6)/2 E(3)];
+                end
                 s = max(eig((Eten + Eten.')/2));  
 
                 if s > smax
